@@ -50,6 +50,67 @@ var EllieLogic = (function () {
     return null;
   }
 
+  // True only for a whole number of grams from 1 up to the maximum per meal.
+  function validGrams(g) {
+    return typeof g === 'number' && isFinite(g) && Math.floor(g) === g &&
+      g >= 1 && g <= MAX_GRAMS_PER_MEAL;
+  }
+
+  // Adds a feeding. Returns { ok, entries, message }. The input list is not changed.
+  function addFeed(entries, grams, time) {
+    if (!validGrams(grams)) {
+      return { ok: false, entries: entries,
+        message: 'Choose 1 to ' + MAX_GRAMS_PER_MEAL + ' g. The maximum is ' + MAX_GRAMS_PER_MEAL + ' g per meal.' };
+    }
+    var copy = entries.slice();
+    copy.push({ type: 'feed', time: time, grams: grams });
+    return { ok: true, entries: copy, message: '' };
+  }
+
+  // True for an entry we can trust to show on screen.
+  function validEntry(e) {
+    if (!e || typeof e.time !== 'number' || !isFinite(e.time)) { return false; }
+    if (e.type === 'feed') { return validGrams(e.grams); }
+    return e.type === 'med';
+  }
+
+  // Reads the saved text back into a list. Anything broken is left out, never shown.
+  function parseEntries(text) {
+    if (!text) { return []; }
+    var data;
+    try { data = JSON.parse(text); } catch (err) { return []; }
+    if (!data || !data.length) { return []; }
+    var list = [];
+    for (var i = 0; i < data.length; i++) {
+      if (validEntry(data[i])) { list.push(data[i]); }
+    }
+    return list;
+  }
+
+  var DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  // "Today", "Yesterday" or "Fri 11 Dec".
+  function dayLabel(date, now) {
+    if (sameDay(date, now)) { return 'Today'; }
+    var y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    if (sameDay(date, y)) { return 'Yesterday'; }
+    return DAYS[date.getDay()] + ' ' + date.getDate() + ' ' + MONTHS[date.getMonth()];
+  }
+
+  // The whole log, newest first, split into days: [{ label, entries }].
+  function groupByDay(entries, now) {
+    var groups = [];
+    var list = newestFirst(entries);
+    for (var i = 0; i < list.length; i++) {
+      var label = dayLabel(new Date(list[i].time), now);
+      var g = groups[groups.length - 1];
+      if (!g || g.label !== label) { g = { label: label, entries: [] }; groups.push(g); }
+      g.entries.push(list[i]);
+    }
+    return groups;
+  }
+
   return {
     MAX_GRAMS_PER_MEAL: MAX_GRAMS_PER_MEAL,
     FEED_INTERVAL_MIN: FEED_INTERVAL_MIN,
@@ -58,7 +119,12 @@ var EllieLogic = (function () {
     newestFirst: newestFirst,
     todays: todays,
     todaysGrams: todaysGrams,
-    lastFeed: lastFeed
+    lastFeed: lastFeed,
+    validGrams: validGrams,
+    addFeed: addFeed,
+    parseEntries: parseEntries,
+    dayLabel: dayLabel,
+    groupByDay: groupByDay
   };
 })();
 // LOGIC END

@@ -31,6 +31,13 @@
   .total .label { font-size: 17px; opacity: 0.9; }
   .total .value { font-size: 56px; font-weight: 700; line-height: 1.05; }
   .total .value small { font-size: 28px; font-weight: 600; }
+  button { font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .fed {
+    display: block; width: 100%; margin-top: 12px;
+    border: 0; border-radius: 18px; padding: 20px;
+    background: #2b2420; color: #fff; font-size: 24px; font-weight: 700;
+  }
+  .fed:active { background: #4a3f38; }
   .last {
     margin-top: 12px;
     background: #fff;
@@ -39,19 +46,55 @@
     font-size: 20px;
   }
   .last strong { font-size: 24px; }
-  h2 { font-size: 20px; margin: 26px 0 8px; color: #7a6b60; font-weight: 600; }
-  ul { list-style: none; margin: 0; padding: 0; background: #fff; border-radius: 18px; }
+  .saved { min-height: 22px; margin: 8px 4px 0; font-size: 16px; color: #1f7a3a; }
+  .saved.problem { color: #b3261e; font-weight: 700; }
+  h2 { font-size: 20px; margin: 18px 0 8px; color: #7a6b60; font-weight: 600; }
+  .log {
+    background: #fff; border-radius: 18px;
+    max-height: 360px; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  }
+  .log ul { list-style: none; margin: 0; padding: 0; }
+  .day {
+    position: sticky; top: 0;
+    background: #f6efe4; color: #7a6b60;
+    font-size: 15px; font-weight: 600; padding: 8px 20px;
+  }
   li {
     display: flex; justify-content: space-between; align-items: center;
-    padding: 16px 20px; font-size: 20px;
+    padding: 14px 20px; font-size: 20px;
     border-top: 1px solid #f0e8dc;
   }
-  li:first-child { border-top: 0; }
+  .day + ul li:first-child { border-top: 0; }
   li .grams { font-weight: 700; }
-  .empty { color: #7a6b60; }
-  .example {
-    margin: 16px 0 0; padding: 10px 14px; border-radius: 12px;
-    background: #fff1c9; color: #6b5200; font-size: 16px; text-align: center;
+  .empty { color: #7a6b60; padding: 18px 20px; font-size: 18px; }
+  .warn { margin-top: 10px; font-size: 15px; color: #b3261e; text-align: center; }
+
+  /* The gram picker slides over the page */
+  .sheet-bg {
+    position: fixed; left: 0; top: 0; right: 0; bottom: 0;
+    background: rgba(43, 36, 32, 0.45);
+    display: none;
+  }
+  .sheet-bg.open { display: block; }
+  .sheet {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    max-width: 480px; margin: 0 auto;
+    background: #fbf6ee; border-radius: 24px 24px 0 0;
+    padding: 22px 20px max(22px, env(safe-area-inset-bottom));
+  }
+  .sheet h3 { margin: 0 0 4px; font-size: 22px; }
+  .sheet p { margin: 0 0 16px; color: #7a6b60; font-size: 16px; }
+  .grid { display: flex; flex-wrap: wrap; margin: -5px; }
+  .grid button {
+    width: calc(33.333% - 10px); margin: 5px;
+    border: 0; border-radius: 16px; padding: 18px 0;
+    background: #e9844a; color: #fff; font-size: 26px; font-weight: 700;
+  }
+  .grid button:active { background: #c96a33; }
+  .cancel {
+    display: block; width: 100%; margin-top: 14px;
+    border: 0; border-radius: 16px; padding: 16px;
+    background: #ece3d6; color: #2b2420; font-size: 20px;
   }
 </style>
 </head>
@@ -67,37 +110,47 @@
     <div class="value"><span id="total">0</span> <small>g</small></div>
   </section>
 
+  <button class="fed" id="fed" type="button">Fed Ellie</button>
+
   <section class="last" id="last"></section>
+  <div class="saved" id="saved" aria-live="polite"></div>
 
-  <p class="example">Example entries, made up. Nothing is saved yet.</p>
+  <h2>Log</h2>
+  <div class="log" id="log"></div>
 
-  <h2>Today's feedings</h2>
-  <ul id="list"></ul>
+  <p class="warn" id="warn"></p>
 </main>
+
+<div class="sheet-bg" id="sheetBg">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <h3 id="sheetTitle">How much did Ellie get?</h3>
+    <p>At most 6 g per meal.</p>
+    <div class="grid" id="grid"></div>
+    <button class="cancel" id="cancel" type="button">Cancel</button>
+  </div>
+</div>
 
 <script src="logic.js"></script>
 <script>
 (function () {
   var L = EllieLogic;
-  var MIN = 60 * 1000;
-
-  // Made-up example entries at fixed times on today's date (card 002 replaces them).
-  function exampleEntries(now) {
-    function today(h, m) {
-      return new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m).getTime();
-    }
-    return [
-      { type: 'feed', time: today(14, 10), grams: 5 },
-      { type: 'feed', time: today(12, 5), grams: 6 },
-      { type: 'feed', time: today(10, 0), grams: 6 },
-      { type: 'feed', time: today(7, 55), grams: 6 }
-    ];
-  }
-
+  var KEY = 'ellie.entries.v1';
   var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-  var entries = exampleEntries(new Date());
+  var canSave = true;
+
+  function load() {
+    try { return L.parseEntries(window.localStorage.getItem(KEY)); }
+    catch (err) { canSave = false; return []; }
+  }
+
+  function save(list) {
+    try { window.localStorage.setItem(KEY, JSON.stringify(list)); return true; }
+    catch (err) { canSave = false; return false; }
+  }
+
+  var entries = load();
   var shown = {}; // what is on screen now, so we only touch what changed
 
   function setText(id, text) {
@@ -106,6 +159,7 @@
     document.getElementById(id).textContent = text;
   }
 
+  // Only used with text built from checked numbers and fixed words, never typed text.
   function setHtml(id, html) {
     if (shown[id] === html) { return; }
     shown[id] = html;
@@ -118,20 +172,88 @@
     setText('total', String(L.todaysGrams(entries, now)));
 
     var last = L.lastFeed(entries);
-    setHtml('last', last
-      ? 'Last fed <strong>' + L.clock(new Date(last.time)) + '</strong>, ' + last.grams + ' g'
-      : '<span class="empty">No feedings yet</span>');
-
-    var today = L.todays(entries, now);
-    var html = '';
-    for (var i = 0; i < today.length; i++) {
-      var e = today[i];
-      if (e.type !== 'feed') { continue; }
-      html += '<li><span>' + L.clock(new Date(e.time)) + '</span>' +
-        '<span class="grams">' + e.grams + ' g</span></li>';
+    if (last) {
+      var d = new Date(last.time);
+      var day = L.dayLabel(d, now);
+      setHtml('last', 'Last fed <strong>' + L.clock(d) + '</strong>, ' + last.grams + ' g' +
+        (day === 'Today' ? '' : ' <span class="date">(' + day + ')</span>'));
+    } else {
+      setHtml('last', '<span class="empty" style="padding:0">No feedings yet</span>');
     }
-    setHtml('list', html || '<li class="empty">No feedings today</li>');
+
+    var groups = L.groupByDay(entries, now);
+    var html = '';
+    for (var i = 0; i < groups.length; i++) {
+      var rows = '';
+      for (var j = 0; j < groups[i].entries.length; j++) {
+        var e = groups[i].entries[j];
+        if (e.type !== 'feed') { continue; }
+        rows += '<li><span>' + L.clock(new Date(e.time)) + '</span>' +
+          '<span class="grams">' + e.grams + ' g</span></li>';
+      }
+      if (rows) { html += '<div class="day">' + groups[i].label + '</div><ul>' + rows + '</ul>'; }
+    }
+    setHtml('log', html || '<div class="empty">No feedings yet. Tap "Fed Ellie" after feeding her.</div>');
+
+    setText('warn', canSave ? '' : 'This device could not save the log. Entries will be lost when the page closes.');
   }
+
+  // Gram picker
+  var sheetBg = document.getElementById('sheetBg');
+  var grid = document.getElementById('grid');
+  for (var g = 1; g <= L.MAX_GRAMS_PER_MEAL; g++) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = g + ' g';
+    b.setAttribute('data-grams', String(g));
+    grid.appendChild(b);
+  }
+
+  function openSheet() { sheetBg.className = 'sheet-bg open'; }
+  function closeSheet() { sheetBg.className = 'sheet-bg'; }
+
+  var savedTimer = null;
+  function showSaved(text, isProblem) {
+    var el = document.getElementById('saved');
+    el.className = isProblem ? 'saved problem' : 'saved';
+    setText('saved', text);
+  }
+  function choose(grams) {
+    var now = new Date();
+    // Start from the saved log, in case another tab added something meanwhile.
+    var base = canSave ? load() : entries;
+    var result = L.addFeed(base, grams, now.getTime());
+    closeSheet();
+    if (!result.ok) { showSaved(result.message, true); return; }
+    entries = result.entries;
+    if (save(entries)) {
+      showSaved('Saved: ' + grams + ' g at ' + L.clock(now), false);
+    } else {
+      showSaved('Not saved on this device! Shown until the page closes: ' + grams + ' g at ' + L.clock(now), true);
+    }
+    if (savedTimer) { clearTimeout(savedTimer); }
+    savedTimer = setTimeout(function () { setText('saved', ''); }, 6000);
+    render();
+    document.getElementById('log').scrollTop = 0;
+  }
+
+  document.getElementById('fed').addEventListener('click', openSheet);
+  document.getElementById('cancel').addEventListener('click', closeSheet);
+  sheetBg.addEventListener('click', function (ev) { if (ev.target === sheetBg) { closeSheet(); } });
+  grid.addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (t && t.getAttribute && t.getAttribute('data-grams')) {
+      choose(parseInt(t.getAttribute('data-grams'), 10));
+    }
+  });
+
+  // Pick up entries saved in another tab, and refresh when the page comes back into view.
+  window.addEventListener('storage', function (ev) {
+    if (ev.key === KEY) { entries = load(); render(); }
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) { if (canSave) { entries = load(); } render(); }
+  });
 
   render();
   setInterval(render, 30 * 1000);
