@@ -312,8 +312,18 @@ var EllieLogic = (function () {
     return t;
   }
 
+  // Should the page load a newer version? serverVersion comes from version.json on the web.
+  // lastTry = { v, at } from the last attempt, so a phone that still gets the old page
+  // from its cache doesn't reload over and over (at most once per version per 10 minutes).
+  function shouldUpdate(serverVersion, appVersion, lastTry, nowMs) {
+    if (typeof serverVersion !== 'number' || !(serverVersion > appVersion)) { return false; }
+    if (lastTry && lastTry.v === serverVersion && nowMs - lastTry.at < 10 * 60000) { return false; }
+    return true;
+  }
+
   return {
     MAX_GRAMS_PER_MEAL: MAX_GRAMS_PER_MEAL,
+    shouldUpdate: shouldUpdate,
     freeTime: freeTime,
     parseClock: parseClock,
     pickTime: pickTime,

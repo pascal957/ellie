@@ -273,10 +273,12 @@
   </div>
 </div>
 
-<script src="logic.js"></script>
+<script src="logic.js?v=2"></script>
 <script>
 (function () {
   var L = EllieLogic;
+  // Raise APP_VERSION, the ?v= above and version.json together on every publish.
+  var APP_VERSION = 2;
   var KEY = 'ellie.entries.v1';
   var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -735,9 +737,28 @@
     if (ev.key === KEY) { entries = load(); render(); }
   });
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) { if (canSave) { entries = load(); } render(); push(); }
+    if (!document.hidden) { if (canSave) { entries = load(); } render(); push(); checkUpdate(); }
   });
   window.addEventListener('online', push);
+
+  // Newer version on the web? A home-screen app can stay open for days, so when the page is
+  // opened or comes back into view it asks version.json and, if there is a newer version,
+  // loads it. The log and any changes still waiting are kept on the phone, so nothing is lost.
+  var UPDATE_KEY = 'ellie.update.v1';
+  function checkUpdate() {
+    if (!window.fetch || document.querySelector('.sheet-bg.open')) { return; }
+    fetch('version.json?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var last = null;
+        try { last = JSON.parse(window.localStorage.getItem(UPDATE_KEY) || 'null'); } catch (err) {}
+        if (!d || !L.shouldUpdate(d.version, APP_VERSION, last, Date.now())) { return; }
+        try { window.localStorage.setItem(UPDATE_KEY, JSON.stringify({ v: d.version, at: Date.now() })); } catch (err) { return; }
+        window.location.replace(window.location.pathname + '?v=' + d.version);
+      })
+      .catch(function () {}); // offline: try again next time
+  }
+  setTimeout(checkUpdate, 2000);
 
   render();
   push();
