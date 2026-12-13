@@ -145,6 +145,25 @@
   }
   .sheet h3 { margin: 0 0 4px; font-size: 22px; }
   .sheet p { margin: 0 0 16px; color: #7a6b60; font-size: 16px; }
+  .when { margin: 0 0 16px; }
+  .whenline { font-size: 18px; margin-bottom: 8px; }
+  .whenline strong { color: #c96a33; }
+  .chips { display: flex; flex-wrap: wrap; margin: -4px; }
+  .chips button {
+    margin: 4px; border: 2px solid #e2d6c6; border-radius: 999px; padding: 9px 13px;
+    background: #fff; color: #2b2420; font-size: 16px;
+  }
+  .chips button.on { border-color: #e9844a; background: #fde9dc; font-weight: 700; }
+  .other {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-top: 8px; padding: 6px 6px 6px 14px;
+    border: 2px solid #e2d6c6; border-radius: 16px; background: #fff; font-size: 16px;
+  }
+  .other.on { border-color: #e9844a; background: #fde9dc; font-weight: 700; }
+  .other input {
+    font-size: 18px; padding: 6px 10px; border: 0; border-radius: 10px;
+    background: #f3ece2; color: #2b2420; min-width: 96px; text-align: center;
+  }
   .grid { display: flex; flex-wrap: wrap; margin: -5px; }
   .grid button {
     width: calc(33.333% - 10px); margin: 5px;
@@ -208,6 +227,16 @@
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <h3 id="sheetTitle">How much did Ellie get?</h3>
     <p>At most 6 g per meal.</p>
+    <div class="when">
+      <div class="whenline">Fed: <strong id="whenLabel">Now</strong></div>
+      <div class="chips" id="chips">
+        <button type="button" data-ago="0" class="on">Now</button>
+        <button type="button" data-ago="15">15 min ago</button>
+        <button type="button" data-ago="30">30 min ago</button>
+        <button type="button" data-ago="60">1 h ago</button>
+      </div>
+      <label class="other" id="otherWrap">Other time <input type="time" id="otherTime" aria-label="Other time"></label>
+    </div>
     <div class="grid" id="grid"></div>
     <button class="cancel" id="cancel" type="button">Cancel</button>
   </div>
@@ -349,7 +378,44 @@
     grid.appendChild(b);
   }
 
-  function openSheet() { sheetBg.className = 'sheet-bg open'; }
+  // When was she fed? "Now" unless someone picks an earlier time.
+  var chips = document.getElementById('chips');
+  var otherTime = document.getElementById('otherTime');
+  var otherWrap = document.getElementById('otherWrap');
+  var pick = { ago: 0 };
+  function showPick() {
+    var p = L.pickTime(pick, new Date());
+    setText('whenLabel', p.label);
+    var btns = chips.getElementsByTagName('button');
+    for (var i = 0; i < btns.length; i++) {
+      var on = typeof pick.h !== 'number' && parseInt(btns[i].getAttribute('data-ago'), 10) === pick.ago;
+      btns[i].className = on ? 'on' : '';
+    }
+    otherWrap.className = typeof pick.h === 'number' ? 'other on' : 'other';
+  }
+  chips.addEventListener('click', function (ev) {
+    var a = ev.target && ev.target.getAttribute && ev.target.getAttribute('data-ago');
+    if (a === null || a === undefined || a === '') { return; }
+    pick = { ago: parseInt(a, 10) };
+    showPick();
+  });
+  function otherChanged() {
+    var c = L.parseClock(otherTime.value);
+    pick = c || { ago: 0 }; // an emptied time box means "Now"
+    showPick();
+  }
+  otherTime.addEventListener('input', otherChanged);
+  otherTime.addEventListener('change', otherChanged);
+  // Tapping the box again takes the time it shows, even if it isn't changed.
+  otherTime.addEventListener('focus', otherChanged);
+  otherTime.addEventListener('click', otherChanged);
+
+  function openSheet() {
+    pick = { ago: 0 };
+    otherTime.value = L.clock(new Date());
+    showPick();
+    sheetBg.className = 'sheet-bg open';
+  }
   function closeSheet() { sheetBg.className = 'sheet-bg'; }
 
   // ----- Shared log -----
@@ -494,13 +560,13 @@
   undoBtn.addEventListener('click', undo);
 
   function choose(grams) {
-    var now = new Date();
-    var t = now.getTime();
+    var p = L.pickTime(pick, new Date());
+    var t = L.freeTime(latest(), 'feed', p.time);
     closeSheet();
     if (!L.validGrams(grams)) { showSaved(L.addFeed([], grams, t).message, true); return; }
     var e = { type: 'feed', time: t, grams: grams };
     change([{ op: 'add', entry: e }], [{ op: 'remove', type: 'feed', time: t }],
-      'Saved: ' + grams + ' g at ' + L.clock(now));
+      'Saved: ' + grams + ' g at ' + L.clock(new Date(t)) + (p.yesterday ? ' yesterday' : ''));
     document.getElementById('log').scrollTop = 0;
   }
 
@@ -675,7 +741,7 @@
 
   render();
   push();
-  setInterval(render, 15 * 1000);
+  setInterval(function () { render(); if (sheetBg.className.indexOf("open") > -1) { showPick(); } }, 15 * 1000);
   setInterval(function () { if (!document.hidden) { push(); } }, 30 * 1000);
 })();
 </script>

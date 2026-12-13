@@ -268,8 +268,55 @@ var EllieLogic = (function () {
     return groups;
   }
 
+  // "14:10" from a time box -> { h: 14, m: 10 }, or null if it isn't a time.
+  function parseClock(text) {
+    var m = /^(\d{1,2}):(\d{2})/.exec(String(text || ''));
+    if (!m) { return null; }
+    var h = parseInt(m[1], 10), min = parseInt(m[2], 10);
+    if (h > 23 || min > 59) { return null; }
+    return { h: h, m: min };
+  }
+
+  // When was Ellie fed? pick is { ago: minutes } or { h, m } (a clock time).
+  // A clock time later than now means yesterday: a feeding can't be in the future.
+  // Returns { time, label, yesterday }; label is "Now", "Today 14:50" or "Yesterday 23:40".
+  function pickTime(pick, now) {
+    var d;
+    if (pick && typeof pick.h === 'number') {
+      d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), pick.h, pick.m);
+      if (d.getTime() > now.getTime()) {
+        d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, pick.h, pick.m);
+      }
+      // Entries are told apart by their exact time, so two feedings picked for the same
+      // minute must not get the very same time: borrow the seconds of the moment of logging.
+      d = new Date(Math.min(d.getTime() + now.getSeconds() * 1000 + now.getMilliseconds(), now.getTime()));
+    } else {
+      var ago = pick && pick.ago > 0 ? pick.ago : 0;
+      if (!ago) { return { time: now.getTime(), label: 'Now', yesterday: false }; }
+      d = new Date(now.getTime() - ago * 60000);
+    }
+    var day = dayLabel(d, now);
+    return { time: d.getTime(), label: day + ' ' + clock(d), yesterday: day === 'Yesterday' };
+  }
+
+  // A time no other entry of this type has yet (moves on by a millisecond if needed),
+  // so adding it never collides with, and Undo never removes, someone else's entry.
+  function freeTime(entries, type, time) {
+    var t = time, taken = true;
+    while (taken) {
+      taken = false;
+      for (var i = 0; i < entries.length; i++) {
+        if (entries[i].type === type && entries[i].time === t) { taken = true; t++; break; }
+      }
+    }
+    return t;
+  }
+
   return {
     MAX_GRAMS_PER_MEAL: MAX_GRAMS_PER_MEAL,
+    freeTime: freeTime,
+    parseClock: parseClock,
+    pickTime: pickTime,
     FEED_INTERVAL_MIN: FEED_INTERVAL_MIN,
     clock: clock,
     sameDay: sameDay,
