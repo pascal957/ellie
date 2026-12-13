@@ -159,6 +159,39 @@ var EllieLogic = (function () {
       detail: 'Last time: ' + dayLabel(d, now) + ' ' + clock(d) };
   }
 
+  // Applies changes to a log: [{ op: 'add', entry }] or [{ op: 'remove', type, time }].
+  // Adding something already there (same kind, same time) does nothing. The input is not changed.
+  function applyOps(entries, ops) {
+    var list = entries.slice();
+    for (var i = 0; i < ops.length; i++) {
+      var op = ops[i];
+      if (op.op === 'add' && validEntry(op.entry)) {
+        var there = false;
+        for (var j = 0; j < list.length; j++) {
+          if (list[j].type === op.entry.type && list[j].time === op.entry.time) { there = true; break; }
+        }
+        if (!there) { list.push(op.entry); }
+      } else if (op.op === 'remove') {
+        list = removeEntry(list, op.type, op.time);
+      }
+    }
+    return list;
+  }
+
+  // The sharing link is the address of Pascal's Google Sheet script. Only that shape is accepted.
+  function validSyncUrl(url) {
+    return typeof url === 'string' &&
+      /^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url);
+  }
+
+  // Reads a sharing link from the end of the page address: #join=<link>. Returns '' if none.
+  function joinLinkFromHash(hash) {
+    if (!hash || hash.indexOf('#join=') !== 0) { return ''; }
+    var url;
+    try { url = decodeURIComponent(hash.slice(6)); } catch (err) { return ''; }
+    return validSyncUrl(url) ? url : '';
+  }
+
   // "45 min" or "1 h 5 min" for a number of minutes.
   function duration(min) {
     if (min < 60) { return min + ' min'; }
@@ -249,6 +282,9 @@ var EllieLogic = (function () {
     medStatus: medStatus,
     duration: duration,
     removeEntry: removeEntry,
+    applyOps: applyOps,
+    validSyncUrl: validSyncUrl,
+    joinLinkFromHash: joinLinkFromHash,
     addPuke: addPuke,
     lastPuke: lastPuke,
     daysBetween: daysBetween,

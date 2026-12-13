@@ -6,6 +6,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Ellie">
 <meta name="theme-color" content="#fbf6ee">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
 <title>Ellie's logbook</title>
 <style>
   * { box-sizing: border-box; }
@@ -85,6 +87,18 @@
   .pukebtn:disabled { opacity: 0.8; }
   li.pukerow { background: #fbf3e2; color: #6b4a00; }
   li.pukerow .what { font-weight: 700; }
+  .sync {
+    display: block; width: 100%; margin-top: 14px; border: 0; background: none;
+    color: #7a6b60; font-size: 14px; text-align: center; text-decoration: underline;
+  }
+  .sync.problem { color: #b3261e; }
+  .sharelink {
+    display: block; width: 100%; padding: 14px; border: 1px solid #d9cdbd; border-radius: 12px;
+    font-size: 16px; background: #fff; color: #2b2420;
+  }
+  .sharekeep { display: block; margin-top: 12px; font-size: 16px; color: #5a4d44; }
+  .sharekeep input { width: 20px; height: 20px; vertical-align: -4px; margin-right: 6px; }
+  .sharemsg { min-height: 20px; margin: 8px 0 10px !important; color: #b3261e !important; font-size: 15px; }
   h2 .hint { font-size: 14px; font-weight: 400; color: #9a8a7e; margin-left: 8px; }
   .log li { cursor: pointer; }
   .log li:active { background: #f6efe4; }
@@ -186,6 +200,7 @@
   <h2>Log <span class="hint">Tap an entry to remove it</span></h2>
   <div class="log" id="log"></div>
 
+  <button class="sync" id="syncStatus" type="button"></button>
   <p class="warn" id="warn"></p>
 </main>
 
@@ -213,6 +228,19 @@
     <p id="medAskText"></p>
     <button class="replace" id="medReplace" type="button">Replace with now</button>
     <button class="cancel" id="medKeep" type="button">Keep it, cancel</button>
+  </div>
+</div>
+
+<div class="sheet-bg" id="shareBg">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+    <h3 id="shareTitle">Share the log with other phones</h3>
+    <p>Paste the sharing link from Ellie's Google Sheet. This phone will then show the shared log.</p>
+    <input class="sharelink" id="shareLink" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec">
+    <label class="sharekeep" id="shareKeepRow"><input type="checkbox" id="shareKeep" checked> <span id="shareKeepText"></span></label>
+    <p class="sharemsg" id="shareMsg"></p>
+    <button class="replace" id="shareSave" type="button">Save link</button>
+    <button class="cancel" id="shareStop" type="button">Stop sharing on this phone</button>
+    <button class="cancel" id="shareCancel" type="button">Cancel</button>
   </div>
 </div>
 
@@ -304,6 +332,9 @@
     }
     setHtml('log', html || '<div class="empty">Nothing logged yet. Tap a button above to start the log.</div>');
 
+    setText('syncStatus', syncText());
+    var sClass = 'sync' + (syncProblem ? ' problem' : '');
+    if (shown.sClass !== sClass) { shown.sClass = sClass; document.getElementById('syncStatus').className = sClass; }
     setText('warn', canSave ? '' : 'This device could not save the log. Entries will be lost when the page closes.');
   }
 
@@ -321,10 +352,105 @@
   function openSheet() { sheetBg.className = 'sheet-bg open'; }
   function closeSheet() { sheetBg.className = 'sheet-bg'; }
 
+  // ----- Shared log -----
+  // Each phone keeps a copy of the log so the page works at once, also offline. Changes wait in a
+  // queue on the phone until the shared Google Sheet has them. Every 30 seconds, and when the page
+  // comes back into view, the phone fetches the shared log.
+  var SYNC_KEY = 'ellie.sync.v1';
+  var PENDING_KEY = 'ellie.pending.v1';
+  var lastSync = null;
+  var syncProblem = false;
+  var syncBusy = false;
+  var pushAgain = false; // a change came in while the phone was already talking to the sheet
+
+  function syncUrl() {
+    try { var u = window.localStorage.getItem(SYNC_KEY) || ''; return L.validSyncUrl(u) ? u : ''; }
+    catch (err) { return ''; }
+  }
+  function loadPending() {
+    try {
+      var p = JSON.parse(window.localStorage.getItem(PENDING_KEY) || '[]');
+      return p && p.length ? p : [];
+    } catch (err) { return []; }
+  }
+  function savePending(p) {
+    try { window.localStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch (err) { canSave = false; }
+  }
+
+  function fromServer(list) {
+    entries = L.applyOps(L.parseEntries(JSON.stringify(list || [])), loadPending());
+    save(entries);
+    lastSync = new Date();
+    syncProblem = false;
+    render();
+  }
+
+  // Gives up after 20 seconds, so a request that never answers cannot block sharing.
+  function fetchWithTimeout(url, opts) {
+    if (!window.AbortController) { return fetch(url, opts); }
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 20000);
+    opts.signal = ctrl.signal;
+    return fetch(url, opts).then(function (r) { clearTimeout(timer); return r; },
+      function (err) { clearTimeout(timer); throw err; });
+  }
+
+  function pull() {
+    var url = syncUrl();
+    if (!url || syncBusy) { return; }
+    if (loadPending().length) { push(); return; }
+    syncBusy = true;
+    fetchWithTimeout(url, { method: 'GET', cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) { syncBusy = false; if (data && data.ok) { fromServer(data.entries); } else { throw new Error('bad'); } })
+      .catch(function () { syncBusy = false; syncProblem = true; render(); })
+      .then(function () { if (pushAgain && !syncProblem) { push(); } });
+  }
+
+  function push() {
+    var url = syncUrl();
+    if (!url) { return; }
+    if (syncBusy) { pushAgain = true; return; }
+    pushAgain = false;
+    var sending = loadPending().slice(0, 50); // at most 50 changes per message; the rest follow
+    if (!sending.length) { pull(); return; }
+    syncBusy = true;
+    // Plain text keeps the browser from asking Google for extra permission first.
+    fetchWithTimeout(url, { method: 'POST', body: JSON.stringify({ ops: sending }),
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' } })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        syncBusy = false;
+        if (!data || !data.ok) { throw new Error('bad'); }
+        savePending(loadPending().slice(sending.length));
+        fromServer(data.entries);
+        if (loadPending().length) { pushAgain = true; }
+      })
+      .catch(function () { syncBusy = false; syncProblem = true; render(); })
+      .then(function () { if (pushAgain && !syncProblem) { push(); } });
+  }
+
+  function queue(ops) {
+    if (!syncUrl()) { return; }
+    savePending(loadPending().concat(ops));
+    push();
+  }
+
+  function syncText() {
+    if (!syncUrl()) { return 'Only on this device. Tap to share the log with other phones.'; }
+    var waiting = loadPending().length;
+    if (syncProblem) {
+      return 'Not connected' + (waiting ? ': ' + waiting + (waiting === 1 ? ' change' : ' changes') + ' waiting' : '') + '. Tries again by itself.';
+    }
+    if (waiting) { return 'Sending to the shared log...'; }
+    return lastSync ? 'Shared log, updated ' + L.clock(lastSync) : 'Shared log, connecting...';
+  }
+
+  // ----- Changes, with Undo -----
   // The line under the buttons: "Saved: 5 g at 14:12  [Undo]". For 10 seconds, Undo takes back
-  // only that one change, on top of the latest saved log, so other new entries stay.
+  // only that one change, on top of the latest log, so entries from other phones stay.
   var savedTimer = null;
-  var undoFn = null;
+  var undoOps = null;
   var undoBtn = document.getElementById('undo');
   function showSaved(text, isProblem) {
     document.getElementById('saved').className = isProblem ? 'saved problem' : 'saved';
@@ -333,29 +459,35 @@
   function clearSaved() {
     setText('savedText', '');
     document.getElementById('saved').className = 'saved';
-    undoFn = null;
+    undoOps = null;
     undoBtn.style.display = 'none';
   }
-  // Saves the new log and tells the person what happened. `undoChange` turns a log back.
-  function afterChange(undoChange, okText) {
+  function latest() { return canSave ? load() : entries; }
+
+  // Applies a change, keeps it on the phone, sends it to the shared log and offers Undo.
+  function change(ops, back, okText) {
+    entries = L.applyOps(latest(), ops);
     if (save(entries)) {
       showSaved(okText, false);
     } else {
       showSaved('Not saved on this device! Shown until the page closes. ' + okText, true);
     }
-    undoFn = undoChange;
-    undoBtn.style.display = 'inline-block';
+    queue(ops);
+    undoOps = back;
+    undoBtn.style.display = back ? 'inline-block' : 'none';
     if (savedTimer) { clearTimeout(savedTimer); }
     savedTimer = setTimeout(clearSaved, 10000);
     render();
   }
   function undo() {
-    if (!undoFn) { return; }
-    entries = undoFn(canSave ? load() : entries);
-    undoFn = null;
-    if (savedTimer) { clearTimeout(savedTimer); }
+    if (!undoOps) { return; }
+    var back = undoOps;
+    undoOps = null;
+    entries = L.applyOps(latest(), back);
     if (save(entries)) { showSaved('Undone.', false); } else { showSaved('Not saved on this device! Undone until the page closes.', true); }
+    queue(back);
     undoBtn.style.display = 'none';
+    if (savedTimer) { clearTimeout(savedTimer); }
     savedTimer = setTimeout(clearSaved, 4000);
     render();
   }
@@ -363,14 +495,12 @@
 
   function choose(grams) {
     var now = new Date();
-    // Start from the saved log, in case another tab added something meanwhile.
-    var base = canSave ? load() : entries;
-    var result = L.addFeed(base, grams, now.getTime());
-    closeSheet();
-    if (!result.ok) { showSaved(result.message, true); return; }
-    entries = result.entries;
     var t = now.getTime();
-    afterChange(function (list) { return L.removeEntry(list, 'feed', t); }, 'Saved: ' + grams + ' g at ' + L.clock(now));
+    closeSheet();
+    if (!L.validGrams(grams)) { showSaved(L.addFeed([], grams, t).message, true); return; }
+    var e = { type: 'feed', time: t, grams: grams };
+    change([{ op: 'add', entry: e }], [{ op: 'remove', type: 'feed', time: t }],
+      'Saved: ' + grams + ' g at ' + L.clock(now));
     document.getElementById('log').scrollTop = 0;
   }
 
@@ -382,8 +512,7 @@
 
   function tapMed() {
     var now = new Date();
-    var base = canSave ? load() : entries;
-    var given = L.todaysMed(base, now);
+    var given = L.todaysMed(latest(), now);
     if (!given) { giveMed(false); return; }
     document.getElementById('medAskText').textContent =
       'It was logged today at ' + L.clock(new Date(given.time)) +
@@ -393,14 +522,20 @@
 
   function giveMed(replace) {
     var now = new Date();
-    var base = canSave ? load() : entries;
     var t = now.getTime();
-    var old = L.todaysMed(base, now);
-    entries = replace ? L.replaceTodaysMed(base, t) : L.addMed(base, t);
-    afterChange(function (list) {
-      var back = L.removeEntry(list, 'med', t);
-      return (replace && old) ? L.addMed(back, old.time) : back;
-    }, (replace ? 'Replaced: medication now at ' : 'Saved: medication at ') + L.clock(now));
+    var ops = [], back = [{ op: 'remove', type: 'med', time: t }];
+    if (replace) {
+      // Remove every dose logged today, then log the new one.
+      var list = latest();
+      for (var i = 0; i < list.length; i++) {
+        if (list[i].type === 'med' && L.sameDay(new Date(list[i].time), now)) {
+          ops.push({ op: 'remove', type: 'med', time: list[i].time });
+          back.push({ op: 'add', entry: list[i] });
+        }
+      }
+    }
+    ops.push({ op: 'add', entry: { type: 'med', time: t } });
+    change(ops, back, (replace ? 'Replaced: medication now at ' : 'Saved: medication at ') + L.clock(now));
     medBtn.disabled = true;
     setTimeout(function () { medBtn.disabled = false; }, 3000);
     document.getElementById('log').scrollTop = 0;
@@ -411,9 +546,8 @@
   pukeBtn.addEventListener('click', function () {
     var now = new Date();
     var t = now.getTime();
-    var base = canSave ? load() : entries;
-    entries = L.addPuke(base, t);
-    afterChange(function (list) { return L.removeEntry(list, 'puke', t); }, 'Saved: threw up at ' + L.clock(now));
+    change([{ op: 'add', entry: { type: 'puke', time: t } }], [{ op: 'remove', type: 'puke', time: t }],
+      'Saved: threw up at ' + L.clock(now));
     pukeBtn.disabled = true;
     setTimeout(function () { pukeBtn.disabled = false; }, 3000);
     document.getElementById('log').scrollTop = 0;
@@ -444,10 +578,10 @@
     if (!toRemove) { closeRemove(); return; }
     var e = toRemove;
     closeRemove();
-    var base = canSave ? load() : entries;
-    entries = L.removeEntry(base, e.type, e.time);
-    if (entries.length === base.length) { showSaved('Already removed.', false); render(); return; }
-    afterChange(function (list) { return list.concat([e]); }, 'Removed: ' + (e.type === 'med' ? 'medication' : e.type === 'puke' ? 'threw up' : e.grams + ' g') + ' at ' + L.clock(new Date(e.time)));
+    var base = latest();
+    if (L.removeEntry(base, e.type, e.time).length === base.length) { showSaved('Already removed.', false); render(); return; }
+    change([{ op: 'remove', type: e.type, time: e.time }], [{ op: 'add', entry: e }],
+      'Removed: ' + (e.type === 'med' ? 'medication' : e.type === 'puke' ? 'threw up' : e.grams + ' g') + ' at ' + L.clock(new Date(e.time)));
   });
   document.getElementById('removeNo').addEventListener('click', closeRemove);
   removeBg.addEventListener('click', function (ev) { if (ev.target === removeBg) { closeRemove(); } });
@@ -466,16 +600,83 @@
     }
   });
 
+  // ----- Sharing settings -----
+  var shareBg = document.getElementById('shareBg');
+  var shareInput = document.getElementById('shareLink');
+  function openShare() {
+    shareInput.value = syncUrl();
+    var n = latest().length;
+    document.getElementById('shareKeepRow').style.display = (!syncUrl() && n) ? 'block' : 'none';
+    setText('shareKeepText', 'Also add the ' + n + (n === 1 ? ' entry' : ' entries') + ' on this phone to the shared log');
+    document.getElementById('shareKeep').checked = true;
+    setText('shareMsg', '');
+    document.getElementById('shareStop').style.display = syncUrl() ? 'block' : 'none';
+    shareBg.className = 'sheet-bg open';
+  }
+  function closeShare() { shareBg.className = 'sheet-bg'; }
+  // Turns sharing on. Nothing is thrown away: changes still waiting stay in the queue, and when
+  // `keepMine` is true this phone's own entries are added to the shared log too (adding twice is
+  // harmless). When false (for example test entries on the laptop), the phone just shows the shared log.
+  function startSharing(url, keepMine) {
+    try { window.localStorage.setItem(SYNC_KEY, url); } catch (err) { return false; }
+    var mine = latest();
+    if (keepMine) {
+      var ops = [];
+      for (var i = 0; i < mine.length; i++) { ops.push({ op: 'add', entry: mine[i] }); }
+      savePending(loadPending().concat(ops));
+    } else {
+      entries = L.applyOps([], loadPending());
+      save(entries);
+    }
+    lastSync = null;
+    syncProblem = false;
+    render();
+    pull();
+    return true;
+  }
+  document.getElementById('syncStatus').addEventListener('click', openShare);
+  document.getElementById('shareSave').addEventListener('click', function () {
+    var url = (shareInput.value || '').replace(/\s+/g, '');
+    if (!L.validSyncUrl(url)) {
+      setText('shareMsg', 'That is not a sharing link. It starts with https://script.google.com/macros/s/ and ends with /exec.');
+      return;
+    }
+    if (url === syncUrl()) { closeShare(); return; }
+    if (!startSharing(url, document.getElementById('shareKeep').checked)) { setText('shareMsg', 'This phone could not save the link.'); return; }
+    closeShare();
+    showSaved('Sharing turned on. Fetching the shared log...', false);
+  });
+  document.getElementById('shareStop').addEventListener('click', function () {
+    try { window.localStorage.removeItem(SYNC_KEY); } catch (err) {}
+    // Changes still waiting stay on the phone and are sent when sharing is turned on again.
+    closeShare();
+    showSaved('Sharing turned off. This phone keeps its own copy.', false);
+    render();
+  });
+  document.getElementById('shareCancel').addEventListener('click', closeShare);
+  shareBg.addEventListener('click', function (ev) { if (ev.target === shareBg) { closeShare(); } });
+
+  // Opening the page with #join=<link> turns sharing on in one tap. The link stays on the phone:
+  // the part after # is never sent to the web server.
+  var joined = L.joinLinkFromHash(window.location.hash);
+  if (joined) {
+    if (joined !== syncUrl()) { startSharing(joined, true); showSaved('Sharing turned on. Fetching the shared log...', false); }
+    try { window.history.replaceState(null, '', window.location.pathname + window.location.search); } catch (err) {}
+  }
+
   // Pick up entries saved in another tab, and refresh when the page comes back into view.
   window.addEventListener('storage', function (ev) {
     if (ev.key === KEY) { entries = load(); render(); }
   });
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) { if (canSave) { entries = load(); } render(); }
+    if (!document.hidden) { if (canSave) { entries = load(); } render(); push(); }
   });
+  window.addEventListener('online', push);
 
   render();
+  push();
   setInterval(render, 15 * 1000);
+  setInterval(function () { if (!document.hidden) { push(); } }, 30 * 1000);
 })();
 </script>
 </body>
