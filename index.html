@@ -64,6 +64,19 @@
   .last .next.late { background: #c62f24; }
   .saved { min-height: 22px; margin: 8px 4px 0; font-size: 16px; color: #1f7a3a; }
   .saved.problem { color: #b3261e; font-weight: 700; }
+  .saved { display: flex; align-items: center; justify-content: space-between; }
+  .undo {
+    display: none; margin-left: 12px; border: 0; border-radius: 12px; padding: 8px 16px;
+    background: #ece3d6; color: #2b2420; font-size: 17px; font-weight: 700;
+  }
+  h2 .hint { font-size: 14px; font-weight: 400; color: #9a8a7e; margin-left: 8px; }
+  .log li { cursor: pointer; }
+  .log li:active { background: #f6efe4; }
+  .remove {
+    display: block; width: 100%;
+    border: 0; border-radius: 16px; padding: 18px;
+    background: #c62f24; color: #fff; font-size: 21px; font-weight: 700;
+  }
   h2 { font-size: 20px; margin: 18px 0 8px; color: #7a6b60; font-weight: 600; }
   .log {
     background: #fff; border-radius: 18px;
@@ -144,9 +157,9 @@
     <div class="line" id="last"></div>
     <div class="line next" id="next"></div>
   </section>
-  <div class="saved" id="saved" aria-live="polite"></div>
+  <div class="saved" id="saved" aria-live="polite"><span id="savedText"></span><button class="undo" id="undo" type="button">Undo</button></div>
 
-  <h2>Log</h2>
+  <h2>Log <span class="hint">Tap an entry to remove it</span></h2>
   <div class="log" id="log"></div>
 
   <p class="warn" id="warn"></p>
@@ -158,6 +171,15 @@
     <p>At most 6 g per meal.</p>
     <div class="grid" id="grid"></div>
     <button class="cancel" id="cancel" type="button">Cancel</button>
+  </div>
+</div>
+
+<div class="sheet-bg" id="removeBg">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="removeTitle">
+    <h3 id="removeTitle">Remove this entry?</h3>
+    <p id="removeText"></p>
+    <button class="remove" id="removeYes" type="button">Remove</button>
+    <button class="cancel" id="removeNo" type="button">Keep it</button>
   </div>
 </div>
 
@@ -235,12 +257,12 @@
       for (var j = 0; j < groups[i].entries.length; j++) {
         var e = groups[i].entries[j];
         if (e.type === 'med') {
-          rows += '<li class="medrow"><span>' + L.clock(new Date(e.time)) + '</span>' +
+          rows += '<li class="medrow" data-type="med" data-time="' + e.time + '"><span>' + L.clock(new Date(e.time)) + '</span>' +
             '<span class="what">💊 Medication</span></li>';
           continue;
         }
         if (e.type !== 'feed') { continue; }
-        rows += '<li><span>' + L.clock(new Date(e.time)) + '</span>' +
+        rows += '<li data-type="feed" data-time="' + e.time + '"><span>' + L.clock(new Date(e.time)) + '</span>' +
           '<span class="grams">' + e.grams + ' g</span></li>';
       }
       if (rows) { html += '<div class="day">' + groups[i].label + '</div><ul>' + rows + '</ul>'; }
@@ -264,12 +286,46 @@
   function openSheet() { sheetBg.className = 'sheet-bg open'; }
   function closeSheet() { sheetBg.className = 'sheet-bg'; }
 
+  // The line under the buttons: "Saved: 5 g at 14:12  [Undo]". For 10 seconds, Undo takes back
+  // only that one change, on top of the latest saved log, so other new entries stay.
   var savedTimer = null;
+  var undoFn = null;
+  var undoBtn = document.getElementById('undo');
   function showSaved(text, isProblem) {
-    var el = document.getElementById('saved');
-    el.className = isProblem ? 'saved problem' : 'saved';
-    setText('saved', text);
+    document.getElementById('saved').className = isProblem ? 'saved problem' : 'saved';
+    setText('savedText', text);
   }
+  function clearSaved() {
+    setText('savedText', '');
+    document.getElementById('saved').className = 'saved';
+    undoFn = null;
+    undoBtn.style.display = 'none';
+  }
+  // Saves the new log and tells the person what happened. `undoChange` turns a log back.
+  function afterChange(undoChange, okText) {
+    if (save(entries)) {
+      showSaved(okText, false);
+    } else {
+      showSaved('Not saved on this device! Shown until the page closes. ' + okText, true);
+    }
+    undoFn = undoChange;
+    undoBtn.style.display = 'inline-block';
+    if (savedTimer) { clearTimeout(savedTimer); }
+    savedTimer = setTimeout(clearSaved, 10000);
+    render();
+  }
+  function undo() {
+    if (!undoFn) { return; }
+    entries = undoFn(canSave ? load() : entries);
+    undoFn = null;
+    if (savedTimer) { clearTimeout(savedTimer); }
+    if (save(entries)) { showSaved('Undone.', false); } else { showSaved('Not saved on this device! Undone until the page closes.', true); }
+    undoBtn.style.display = 'none';
+    savedTimer = setTimeout(clearSaved, 4000);
+    render();
+  }
+  undoBtn.addEventListener('click', undo);
+
   function choose(grams) {
     var now = new Date();
     // Start from the saved log, in case another tab added something meanwhile.
@@ -278,14 +334,8 @@
     closeSheet();
     if (!result.ok) { showSaved(result.message, true); return; }
     entries = result.entries;
-    if (save(entries)) {
-      showSaved('Saved: ' + grams + ' g at ' + L.clock(now), false);
-    } else {
-      showSaved('Not saved on this device! Shown until the page closes: ' + grams + ' g at ' + L.clock(now), true);
-    }
-    if (savedTimer) { clearTimeout(savedTimer); }
-    savedTimer = setTimeout(function () { setText('saved', ''); }, 6000);
-    render();
+    var t = now.getTime();
+    afterChange(function (list) { return L.removeEntry(list, 'feed', t); }, 'Saved: ' + grams + ' g at ' + L.clock(now));
     document.getElementById('log').scrollTop = 0;
   }
 
@@ -309,19 +359,50 @@
   function giveMed(replace) {
     var now = new Date();
     var base = canSave ? load() : entries;
-    entries = replace ? L.replaceTodaysMed(base, now.getTime()) : L.addMed(base, now.getTime());
-    if (save(entries)) {
-      showSaved((replace ? 'Replaced: medication now at ' : 'Saved: medication at ') + L.clock(now), false);
-    } else {
-      showSaved('Not saved on this device! Shown until the page closes: medication at ' + L.clock(now), true);
-    }
-    if (savedTimer) { clearTimeout(savedTimer); }
-    savedTimer = setTimeout(function () { setText('saved', ''); }, 6000);
+    var t = now.getTime();
+    var old = L.todaysMed(base, now);
+    entries = replace ? L.replaceTodaysMed(base, t) : L.addMed(base, t);
+    afterChange(function (list) {
+      var back = L.removeEntry(list, 'med', t);
+      return (replace && old) ? L.addMed(back, old.time) : back;
+    }, (replace ? 'Replaced: medication now at ' : 'Saved: medication at ') + L.clock(now));
     medBtn.disabled = true;
     setTimeout(function () { medBtn.disabled = false; }, 3000);
-    render();
     document.getElementById('log').scrollTop = 0;
   }
+
+  // Tapping an entry in the log asks "Remove this entry?".
+  var removeBg = document.getElementById('removeBg');
+  var toRemove = null;
+  function closeRemove() { removeBg.className = 'sheet-bg'; toRemove = null; }
+  document.getElementById('log').addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== this && !(t.getAttribute && t.getAttribute('data-time'))) { t = t.parentNode; }
+    if (!t || t === this) { return; }
+    var type = t.getAttribute('data-type');
+    var time = parseInt(t.getAttribute('data-time'), 10);
+    var e = null;
+    for (var i = 0; i < entries.length; i++) {
+      if (entries[i].type === type && entries[i].time === time) { e = entries[i]; break; }
+    }
+    if (!e) { return; }
+    toRemove = e;
+    var d = new Date(e.time);
+    document.getElementById('removeText').textContent = L.dayLabel(d, new Date()) + ' ' + L.clock(d) + ': ' +
+      (e.type === 'med' ? 'medication' : e.grams + ' g food');
+    removeBg.className = 'sheet-bg open';
+  });
+  document.getElementById('removeYes').addEventListener('click', function () {
+    if (!toRemove) { closeRemove(); return; }
+    var e = toRemove;
+    closeRemove();
+    var base = canSave ? load() : entries;
+    entries = L.removeEntry(base, e.type, e.time);
+    if (entries.length === base.length) { showSaved('Already removed.', false); render(); return; }
+    afterChange(function (list) { return list.concat([e]); }, 'Removed: ' + (e.type === 'med' ? 'medication' : e.grams + ' g') + ' at ' + L.clock(new Date(e.time)));
+  });
+  document.getElementById('removeNo').addEventListener('click', closeRemove);
+  removeBg.addEventListener('click', function (ev) { if (ev.target === removeBg) { closeRemove(); } });
   medBtn.addEventListener('click', tapMed);
   document.getElementById('medReplace').addEventListener('click', function () { closeMedAsk(); giveMed(true); });
   document.getElementById('medKeep').addEventListener('click', closeMedAsk);

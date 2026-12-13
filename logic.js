@@ -113,6 +113,18 @@ var EllieLogic = (function () {
     return 'Not yet today';
   }
 
+  // Removes one entry, found by its kind and exact time. The input list is not changed.
+  function removeEntry(entries, type, time) {
+    var copy = [];
+    var removed = false;
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      if (!removed && e.type === type && e.time === time) { removed = true; continue; }
+      copy.push(e);
+    }
+    return copy;
+  }
+
   // "45 min" or "1 h 5 min" for a number of minutes.
   function duration(min) {
     if (min < 60) { return min + ' min'; }
@@ -202,6 +214,7 @@ var EllieLogic = (function () {
     lastMed: lastMed,
     medStatus: medStatus,
     duration: duration,
+    removeEntry: removeEntry,
     nextFeed: nextFeed,
     replaceTodaysMed: replaceTodaysMed,
     todaysMed: todaysMed,
