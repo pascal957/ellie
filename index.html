@@ -69,6 +69,22 @@
     display: none; margin-left: 12px; border: 0; border-radius: 12px; padding: 8px 16px;
     background: #ece3d6; color: #2b2420; font-size: 17px; font-weight: 700;
   }
+  .puke {
+    margin-top: 12px; background: #fff; border-radius: 18px; padding: 14px 16px 14px 20px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .puke .plabel { font-size: 15px; color: #7a6b60; }
+  .puke .pvalue { font-size: 30px; font-weight: 700; line-height: 1.1; color: #5b7a2e; }
+  .puke .pvalue.fresh { color: #b36b00; }
+  .puke .pdetail { font-size: 14px; color: #9a8a7e; margin-top: 2px; }
+  .pukebtn {
+    border: 0; border-radius: 14px; padding: 14px 14px; margin-left: 12px;
+    background: #f3e3c3; color: #6b4a00; font-size: 17px; font-weight: 700; white-space: nowrap;
+  }
+  .pukebtn:active { background: #e8d2a6; }
+  .pukebtn:disabled { opacity: 0.8; }
+  li.pukerow { background: #fbf3e2; color: #6b4a00; }
+  li.pukerow .what { font-weight: 700; }
   h2 .hint { font-size: 14px; font-weight: 400; color: #9a8a7e; margin-left: 8px; }
   .log li { cursor: pointer; }
   .log li:active { background: #f6efe4; }
@@ -156,6 +172,14 @@
   <section class="last">
     <div class="line" id="last"></div>
     <div class="line next" id="next"></div>
+  </section>
+  <section class="puke">
+    <div>
+      <div class="plabel">Puke-free</div>
+      <div class="pvalue" id="pukeValue"></div>
+      <div class="pdetail" id="pukeDetail"></div>
+    </div>
+    <button class="pukebtn" id="puke" type="button">Ellie threw up</button>
   </section>
   <div class="saved" id="saved" aria-live="polite"><span id="savedText"></span><button class="undo" id="undo" type="button">Undo</button></div>
 
@@ -245,6 +269,12 @@
 
     setText('medWhen', L.medStatus(entries, now));
 
+    var pf = L.pukeFree(entries, now);
+    setText('pukeValue', pf.value);
+    var pClass = 'pvalue' + (pf.value === '0 days' ? ' fresh' : '');
+    if (shown.pClass !== pClass) { shown.pClass = pClass; document.getElementById('pukeValue').className = pClass; }
+    setText('pukeDetail', pf.detail);
+
     var nf = L.nextFeed(entries, now);
     setText('next', nf.text);
     var nextClass = 'line next ' + nf.state;
@@ -256,6 +286,11 @@
       var rows = '';
       for (var j = 0; j < groups[i].entries.length; j++) {
         var e = groups[i].entries[j];
+        if (e.type === 'puke') {
+          rows += '<li class="pukerow" data-type="puke" data-time="' + e.time + '"><span>' + L.clock(new Date(e.time)) + '</span>' +
+            '<span class="what">🤢 Threw up</span></li>';
+          continue;
+        }
         if (e.type === 'med') {
           rows += '<li class="medrow" data-type="med" data-time="' + e.time + '"><span>' + L.clock(new Date(e.time)) + '</span>' +
             '<span class="what">💊 Medication</span></li>';
@@ -267,7 +302,7 @@
       }
       if (rows) { html += '<div class="day">' + groups[i].label + '</div><ul>' + rows + '</ul>'; }
     }
-    setHtml('log', html || '<div class="empty">Nothing logged yet. Tap "Fed Ellie" or "Medication given" to start the log.</div>');
+    setHtml('log', html || '<div class="empty">Nothing logged yet. Tap a button above to start the log.</div>');
 
     setText('warn', canSave ? '' : 'This device could not save the log. Entries will be lost when the page closes.');
   }
@@ -371,6 +406,19 @@
     document.getElementById('log').scrollTop = 0;
   }
 
+  // One tap logs that Ellie threw up; the puke-free counter starts again. Rests 3 seconds.
+  var pukeBtn = document.getElementById('puke');
+  pukeBtn.addEventListener('click', function () {
+    var now = new Date();
+    var t = now.getTime();
+    var base = canSave ? load() : entries;
+    entries = L.addPuke(base, t);
+    afterChange(function (list) { return L.removeEntry(list, 'puke', t); }, 'Saved: threw up at ' + L.clock(now));
+    pukeBtn.disabled = true;
+    setTimeout(function () { pukeBtn.disabled = false; }, 3000);
+    document.getElementById('log').scrollTop = 0;
+  });
+
   // Tapping an entry in the log asks "Remove this entry?".
   var removeBg = document.getElementById('removeBg');
   var toRemove = null;
@@ -389,7 +437,7 @@
     toRemove = e;
     var d = new Date(e.time);
     document.getElementById('removeText').textContent = L.dayLabel(d, new Date()) + ' ' + L.clock(d) + ': ' +
-      (e.type === 'med' ? 'medication' : e.grams + ' g food');
+      (e.type === 'med' ? 'medication' : e.type === 'puke' ? 'threw up' : e.grams + ' g food');
     removeBg.className = 'sheet-bg open';
   });
   document.getElementById('removeYes').addEventListener('click', function () {
@@ -399,7 +447,7 @@
     var base = canSave ? load() : entries;
     entries = L.removeEntry(base, e.type, e.time);
     if (entries.length === base.length) { showSaved('Already removed.', false); render(); return; }
-    afterChange(function (list) { return list.concat([e]); }, 'Removed: ' + (e.type === 'med' ? 'medication' : e.grams + ' g') + ' at ' + L.clock(new Date(e.time)));
+    afterChange(function (list) { return list.concat([e]); }, 'Removed: ' + (e.type === 'med' ? 'medication' : e.type === 'puke' ? 'threw up' : e.grams + ' g') + ' at ' + L.clock(new Date(e.time)));
   });
   document.getElementById('removeNo').addEventListener('click', closeRemove);
   removeBg.addEventListener('click', function (ev) { if (ev.target === removeBg) { closeRemove(); } });

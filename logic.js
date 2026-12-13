@@ -125,6 +125,40 @@ var EllieLogic = (function () {
     return copy;
   }
 
+  // Logs that Ellie threw up. The input list is not changed.
+  function addPuke(entries, time) {
+    var copy = entries.slice();
+    copy.push({ type: 'puke', time: time });
+    return copy;
+  }
+
+  // The newest "threw up" entry, or null.
+  function lastPuke(entries) {
+    var list = newestFirst(entries);
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].type === 'puke') { return list[i]; }
+    }
+    return null;
+  }
+
+  // Whole calendar days from the day of `a` to the day of `b` (safe across clock changes).
+  function daysBetween(a, b) {
+    var da = new Date(a.getFullYear(), a.getMonth(), a.getDate());
+    var db = new Date(b.getFullYear(), b.getMonth(), b.getDate());
+    return Math.round((db.getTime() - da.getTime()) / 86400000);
+  }
+
+  // The puke-free counter: { value, detail }.
+  function pukeFree(entries, now) {
+    var p = lastPuke(entries);
+    if (!p) { return { value: '—', detail: 'No puke logged yet' }; }
+    var d = new Date(p.time);
+    var days = daysBetween(d, now);
+    if (days <= 0) { return { value: '0 days', detail: 'Threw up today at ' + clock(d) }; }
+    return { value: days + (days === 1 ? ' day' : ' days'),
+      detail: 'Last time: ' + dayLabel(d, now) + ' ' + clock(d) };
+  }
+
   // "45 min" or "1 h 5 min" for a number of minutes.
   function duration(min) {
     if (min < 60) { return min + ' min'; }
@@ -161,7 +195,7 @@ var EllieLogic = (function () {
   function validEntry(e) {
     if (!e || typeof e.time !== 'number' || !isFinite(e.time)) { return false; }
     if (e.type === 'feed') { return validGrams(e.grams); }
-    return e.type === 'med';
+    return e.type === 'med' || e.type === 'puke';
   }
 
   // Reads the saved text back into a list. Anything broken is left out, never shown.
@@ -215,6 +249,10 @@ var EllieLogic = (function () {
     medStatus: medStatus,
     duration: duration,
     removeEntry: removeEntry,
+    addPuke: addPuke,
+    lastPuke: lastPuke,
+    daysBetween: daysBetween,
+    pukeFree: pukeFree,
     nextFeed: nextFeed,
     replaceTodaysMed: replaceTodaysMed,
     todaysMed: todaysMed,
