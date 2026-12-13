@@ -113,6 +113,38 @@ var EllieLogic = (function () {
     return 'Not yet today';
   }
 
+  // "45 min" or "1 h 5 min" for a number of minutes.
+  function duration(min) {
+    if (min < 60) { return min + ' min'; }
+    var h = Math.floor(min / 60), m = min % 60;
+    return h + ' h' + (m ? ' ' + m + ' min' : '');
+  }
+
+  // When the next feeding is due: 2 hours after the last one.
+  // state is 'none' (nothing logged), 'early', 'due' (the first 5 minutes) or 'late'.
+  var DUE_WINDOW_MIN = 5;
+  function nextFeed(entries, now) {
+    var last = lastFeed(entries);
+    if (!last) { return { state: 'none', text: 'Log a feeding to see when the next one is due' }; }
+    var due = new Date(last.time + FEED_INTERVAL_MIN * 60000);
+    // Whole minutes, counted on the clock, so "in 45 min" matches the times shown.
+    var dueMin = Math.floor(due.getTime() / 60000);
+    var nowMin = Math.floor(now.getTime() / 60000);
+    var diff = dueMin - nowMin;
+    if (diff > 0) {
+      return { state: 'early', due: due, text: 'Next feeding at ' + clock(due) + ' (in ' + duration(diff) + ')' };
+    }
+    if (-diff < DUE_WINDOW_MIN) {
+      return { state: 'due', due: due, text: 'Feeding due now' };
+    }
+    if (-diff >= 12 * 60) {
+      var label = dayLabel(new Date(last.time), now);
+      if (label === 'Today' || label === 'Yesterday') { label = label.toLowerCase(); }
+      return { state: 'late', due: due, text: 'No feeding logged since ' + label + ' ' + clock(new Date(last.time)) };
+    }
+    return { state: 'late', due: due, text: 'Feeding ' + duration(-diff) + ' late (due at ' + clock(due) + ')' };
+  }
+
   // True for an entry we can trust to show on screen.
   function validEntry(e) {
     if (!e || typeof e.time !== 'number' || !isFinite(e.time)) { return false; }
@@ -169,6 +201,8 @@ var EllieLogic = (function () {
     addMed: addMed,
     lastMed: lastMed,
     medStatus: medStatus,
+    duration: duration,
+    nextFeed: nextFeed,
     replaceTodaysMed: replaceTodaysMed,
     todaysMed: todaysMed,
     validGrams: validGrams,

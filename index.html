@@ -55,6 +55,13 @@
     font-size: 20px;
   }
   .last strong { font-size: 24px; }
+  .last .next { margin-top: 8px; padding-top: 8px; border-top: 1px solid #f0e8dc; font-size: 19px; color: #5a4d44; }
+  .last .next.due, .last .next.late {
+    margin: 10px -8px 0; padding: 10px 12px; border: 0; border-radius: 12px;
+    font-weight: 700; color: #fff;
+  }
+  .last .next.due { background: #d98a00; }
+  .last .next.late { background: #c62f24; }
   .saved { min-height: 22px; margin: 8px 4px 0; font-size: 16px; color: #1f7a3a; }
   .saved.problem { color: #b3261e; font-weight: 700; }
   h2 { font-size: 20px; margin: 18px 0 8px; color: #7a6b60; font-weight: 600; }
@@ -135,6 +142,7 @@
 
   <section class="last">
     <div class="line" id="last"></div>
+    <div class="line next" id="next"></div>
   </section>
   <div class="saved" id="saved" aria-live="polite"></div>
 
@@ -214,6 +222,11 @@
     }
 
     setText('medWhen', L.medStatus(entries, now));
+
+    var nf = L.nextFeed(entries, now);
+    setText('next', nf.text);
+    var nextClass = 'line next ' + nf.state;
+    if (shown.nextClass !== nextClass) { shown.nextClass = nextClass; document.getElementById('next').className = nextClass; }
 
     var groups = L.groupByDay(entries, now);
     var html = '';
@@ -333,7 +346,7 @@
   });
 
   render();
-  setInterval(render, 30 * 1000);
+  setInterval(render, 15 * 1000);
 })();
 </script>
 </body>
