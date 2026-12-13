@@ -38,6 +38,15 @@
     background: #2b2420; color: #fff; font-size: 24px; font-weight: 700;
   }
   .fed:active { background: #4a3f38; }
+  .med {
+    display: block; width: 100%; margin-top: 10px;
+    border: 0; border-radius: 18px; padding: 16px;
+    background: #3f7f7a; color: #fff; font-size: 21px; font-weight: 700;
+  }
+  .med:active { background: #2f625e; }
+  .med:disabled { opacity: 0.8; }
+  .med .medtitle { display: block; }
+  .med .medwhen { display: block; margin-top: 2px; font-size: 17px; font-weight: 500; opacity: 0.92; }
   .last {
     margin-top: 12px;
     background: #fff;
@@ -66,6 +75,8 @@
   }
   .day + ul li:first-child { border-top: 0; }
   li .grams { font-weight: 700; }
+  li.medrow { background: #eef6f5; color: #2f625e; }
+  li.medrow .what { font-weight: 700; }
   .empty { color: #7a6b60; padding: 18px 20px; font-size: 18px; }
   .warn { margin-top: 10px; font-size: 15px; color: #b3261e; text-align: center; }
 
@@ -91,6 +102,12 @@
     background: #e9844a; color: #fff; font-size: 26px; font-weight: 700;
   }
   .grid button:active { background: #c96a33; }
+  .replace {
+    display: block; width: 100%;
+    border: 0; border-radius: 16px; padding: 18px;
+    background: #3f7f7a; color: #fff; font-size: 21px; font-weight: 700;
+  }
+  .replace:active { background: #2f625e; }
   .cancel {
     display: block; width: 100%; margin-top: 14px;
     border: 0; border-radius: 16px; padding: 16px;
@@ -111,8 +128,14 @@
   </section>
 
   <button class="fed" id="fed" type="button">Fed Ellie</button>
+  <button class="med" id="med" type="button">
+    <span class="medtitle">Medication given</span>
+    <span class="medwhen" id="medWhen"></span>
+  </button>
 
-  <section class="last" id="last"></section>
+  <section class="last">
+    <div class="line" id="last"></div>
+  </section>
   <div class="saved" id="saved" aria-live="polite"></div>
 
   <h2>Log</h2>
@@ -127,6 +150,15 @@
     <p>At most 6 g per meal.</p>
     <div class="grid" id="grid"></div>
     <button class="cancel" id="cancel" type="button">Cancel</button>
+  </div>
+</div>
+
+<div class="sheet-bg" id="medAskBg">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="medAskTitle">
+    <h3 id="medAskTitle">Medication already given today</h3>
+    <p id="medAskText"></p>
+    <button class="replace" id="medReplace" type="button">Replace with now</button>
+    <button class="cancel" id="medKeep" type="button">Keep it, cancel</button>
   </div>
 </div>
 
@@ -181,19 +213,26 @@
       setHtml('last', '<span class="empty" style="padding:0">No feedings yet</span>');
     }
 
+    setText('medWhen', L.medStatus(entries, now));
+
     var groups = L.groupByDay(entries, now);
     var html = '';
     for (var i = 0; i < groups.length; i++) {
       var rows = '';
       for (var j = 0; j < groups[i].entries.length; j++) {
         var e = groups[i].entries[j];
+        if (e.type === 'med') {
+          rows += '<li class="medrow"><span>' + L.clock(new Date(e.time)) + '</span>' +
+            '<span class="what">💊 Medication</span></li>';
+          continue;
+        }
         if (e.type !== 'feed') { continue; }
         rows += '<li><span>' + L.clock(new Date(e.time)) + '</span>' +
           '<span class="grams">' + e.grams + ' g</span></li>';
       }
       if (rows) { html += '<div class="day">' + groups[i].label + '</div><ul>' + rows + '</ul>'; }
     }
-    setHtml('log', html || '<div class="empty">No feedings yet. Tap "Fed Ellie" after feeding her.</div>');
+    setHtml('log', html || '<div class="empty">Nothing logged yet. Tap "Fed Ellie" or "Medication given" to start the log.</div>');
 
     setText('warn', canSave ? '' : 'This device could not save the log. Entries will be lost when the page closes.');
   }
@@ -236,6 +275,44 @@
     render();
     document.getElementById('log').scrollTop = 0;
   }
+
+  // One tap logs the medication. Ellie gets it once a day, so a second tap on the same day
+  // asks first and then replaces today's dose. The button rests 3 seconds after a tap.
+  var medBtn = document.getElementById('med');
+  var medAskBg = document.getElementById('medAskBg');
+  function closeMedAsk() { medAskBg.className = 'sheet-bg'; }
+
+  function tapMed() {
+    var now = new Date();
+    var base = canSave ? load() : entries;
+    var given = L.todaysMed(base, now);
+    if (!given) { giveMed(false); return; }
+    document.getElementById('medAskText').textContent =
+      'It was logged today at ' + L.clock(new Date(given.time)) +
+      '. Ellie gets medication once a day. Replace that time with now (' + L.clock(now) + ')?';
+    medAskBg.className = 'sheet-bg open';
+  }
+
+  function giveMed(replace) {
+    var now = new Date();
+    var base = canSave ? load() : entries;
+    entries = replace ? L.replaceTodaysMed(base, now.getTime()) : L.addMed(base, now.getTime());
+    if (save(entries)) {
+      showSaved((replace ? 'Replaced: medication now at ' : 'Saved: medication at ') + L.clock(now), false);
+    } else {
+      showSaved('Not saved on this device! Shown until the page closes: medication at ' + L.clock(now), true);
+    }
+    if (savedTimer) { clearTimeout(savedTimer); }
+    savedTimer = setTimeout(function () { setText('saved', ''); }, 6000);
+    medBtn.disabled = true;
+    setTimeout(function () { medBtn.disabled = false; }, 3000);
+    render();
+    document.getElementById('log').scrollTop = 0;
+  }
+  medBtn.addEventListener('click', tapMed);
+  document.getElementById('medReplace').addEventListener('click', function () { closeMedAsk(); giveMed(true); });
+  document.getElementById('medKeep').addEventListener('click', closeMedAsk);
+  medAskBg.addEventListener('click', function (ev) { if (ev.target === medAskBg) { closeMedAsk(); } });
 
   document.getElementById('fed').addEventListener('click', openSheet);
   document.getElementById('cancel').addEventListener('click', closeSheet);

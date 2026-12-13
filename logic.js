@@ -67,6 +67,52 @@ var EllieLogic = (function () {
     return { ok: true, entries: copy, message: '' };
   }
 
+  // Adds a medication entry at the given time. The input list is not changed.
+  function addMed(entries, time) {
+    var copy = entries.slice();
+    copy.push({ type: 'med', time: time });
+    return copy;
+  }
+
+  // The newest medication entry (any day), or null.
+  function lastMed(entries) {
+    var list = newestFirst(entries);
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].type === 'med') { return list[i]; }
+    }
+    return null;
+  }
+
+  // Ellie gets medication once a day: removes any dose from the same day as `time`
+  // and logs the new one. The input list is not changed.
+  function replaceTodaysMed(entries, time) {
+    var day = new Date(time);
+    var copy = [];
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      if (e.type === 'med' && sameDay(new Date(e.time), day)) { continue; }
+      copy.push(e);
+    }
+    copy.push({ type: 'med', time: time });
+    return copy;
+  }
+
+  // Today's dose, or null.
+  function todaysMed(entries, now) {
+    var med = lastMed(entries);
+    return med && sameDay(new Date(med.time), now) ? med : null;
+  }
+
+  // The small text inside the medication button.
+  function medStatus(entries, now) {
+    var med = lastMed(entries);
+    if (med && sameDay(new Date(med.time), now)) { return 'Today at ' + clock(new Date(med.time)); }
+    if (med && dayLabel(new Date(med.time), now) === 'Yesterday') {
+      return 'Not yet today (yesterday ' + clock(new Date(med.time)) + ')';
+    }
+    return 'Not yet today';
+  }
+
   // True for an entry we can trust to show on screen.
   function validEntry(e) {
     if (!e || typeof e.time !== 'number' || !isFinite(e.time)) { return false; }
@@ -120,6 +166,11 @@ var EllieLogic = (function () {
     todays: todays,
     todaysGrams: todaysGrams,
     lastFeed: lastFeed,
+    addMed: addMed,
+    lastMed: lastMed,
+    medStatus: medStatus,
+    replaceTodaysMed: replaceTodaysMed,
+    todaysMed: todaysMed,
     validGrams: validGrams,
     addFeed: addFeed,
     parseEntries: parseEntries,
