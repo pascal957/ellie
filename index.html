@@ -5,16 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Ellie">
-<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" id="themeColor" content="#f2f2f7">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.json">
 <title>Ellie's logbook</title>
 <style>
   /* Card 010: calm look. One accent colour (Ellie's warm orange), soft greys, white cards.
-     Colours live in variables so the dark look (phone in dark mode) only swaps them. */
+     Colours live in variables so the dark look only swaps them.
+     Card 012: the dark look is switched on by data-look="dark" (set by the script below the styles),
+     so it can follow the phone or the moon button in the header. */
   :root {
-    color-scheme: light dark;
+    color-scheme: light;
     --bg: #f2f2f7;
     --card: #ffffff;
     --card-2: #f7f7f9;
@@ -39,32 +40,31 @@
     --sheet: #f2f2f7;
     --sheet-card: #ffffff;
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #000000;
-      --card: #1c1c1e;
-      --card-2: #242426;
-      --fill: rgba(118, 118, 128, 0.24);
-      --fill-press: rgba(118, 118, 128, 0.36);
-      --text: #f2f2f7;
-      --text-2: #a1a1a6;
-      --text-3: #8d8d93;
-      --sep: rgba(84, 84, 88, 0.55);
-      --accent: #e0712f;
-      --accent-press: #c9622a;
-      --accent-tint: rgba(240, 138, 75, 0.18);
-      --accent-text: #f7a774;
-      --due-tint: rgba(255, 179, 64, 0.18);
-      --due-text: #ffc266;
-      --late-tint: rgba(255, 105, 97, 0.18);
-      --late-text: #ff8a82;
-      --ok-text: #6fd27f;
-      --shadow: none;
-      --overlay: rgba(0, 0, 0, 0.55);
-      --seg-on: #5b5b60;
-      --sheet: #1c1c1e;
-      --sheet-card: #2c2c2e;
-    }
+  :root[data-look="dark"] {
+    color-scheme: dark;
+    --bg: #000000;
+    --card: #1c1c1e;
+    --card-2: #242426;
+    --fill: rgba(118, 118, 128, 0.24);
+    --fill-press: rgba(118, 118, 128, 0.36);
+    --text: #f2f2f7;
+    --text-2: #a1a1a6;
+    --text-3: #8d8d93;
+    --sep: rgba(84, 84, 88, 0.55);
+    --accent: #e0712f;
+    --accent-press: #c9622a;
+    --accent-tint: rgba(240, 138, 75, 0.18);
+    --accent-text: #f7a774;
+    --due-tint: rgba(255, 179, 64, 0.18);
+    --due-text: #ffc266;
+    --late-tint: rgba(255, 105, 97, 0.18);
+    --late-text: #ff8a82;
+    --ok-text: #6fd27f;
+    --shadow: none;
+    --overlay: rgba(0, 0, 0, 0.55);
+    --seg-on: #5b5b60;
+    --sheet: #1c1c1e;
+    --sheet-card: #2c2c2e;
   }
 
   * { box-sizing: border-box; }
@@ -81,6 +81,20 @@
   header { display: flex; align-items: baseline; justify-content: space-between; padding: 6px 4px 0; }
   h1 { font-size: 34px; margin: 0; letter-spacing: -0.6px; font-weight: 800; }
   .date { font-size: 16px; color: var(--text-2); }
+  /* Card 012: small, quiet dark mode button next to the date */
+  .hright { display: flex; align-items: center; gap: 10px; align-self: center; }
+  .look {
+    width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%;
+    background: var(--fill); color: var(--text-2);
+    display: inline-flex; align-items: center; justify-content: center;
+    position: relative;
+  }
+  .look::after { content: ""; position: absolute; inset: -6px; } /* bigger area for the thumb */
+  .look:active { background: var(--fill-press); }
+  .look svg { width: 17px; height: 17px; display: block; }
+  .look .sun { display: none; }
+  [data-look="dark"] .look .sun { display: block; }
+  [data-look="dark"] .look .moon { display: none; }
   button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 
   /* Cards */
@@ -250,12 +264,84 @@
   .sheet .grid button:active { background: var(--accent); }
   .sheet .remove:active { background: var(--late-tint); }
 </style>
+<script>
+/* Card 012: light or dark look. It follows the phone's own setting, unless someone taps the
+   moon/sun button. That choice is kept on this phone until the phone itself switches between
+   light and dark (for example at its set evening hour), or at 05:00 the next morning, or after
+   at most 12 hours; from then on it follows the phone again. */
+(function () {
+  var KEY = 'ellie.look';
+  var KEEP_MS = 12 * 60 * 60 * 1000;
+  var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function phoneLook() { return mq && mq.matches ? 'dark' : 'light'; }
+  function ok(v) { return v === 'dark' || v === 'light'; }
+  function stillValid(c) {
+    var now = Date.now(), age = now - c.at;
+    var morning = new Date(c.at); // first 05:00 after the tap
+    morning.setHours(5, 0, 0, 0);
+    if (morning.getTime() <= c.at) { morning.setDate(morning.getDate() + 1); }
+    return c.phone === phoneLook() && age >= 0 && age < KEEP_MS && now < morning.getTime();
+  }
+  function choice() {
+    var c = null;
+    try { c = JSON.parse(window.localStorage.getItem(KEY) || 'null'); } catch (err) { c = null; }
+    if (!c || !ok(c.look) || !ok(c.phone) || typeof c.at !== 'number') { return null; }
+    if (!stillValid(c)) { // the phone has switched by itself since the tap, or it is old
+      try { window.localStorage.removeItem(KEY); } catch (err) {}
+      return null;
+    }
+    return c;
+  }
+  var tapped = null; // kept here too, in case this phone cannot save
+  function look() {
+    if (tapped && !stillValid(tapped)) { tapped = null; }
+    var c = choice() || tapped;
+    return c ? c.look : phoneLook();
+  }
+  function apply() {
+    var l = look();
+    document.documentElement.setAttribute('data-look', l);
+    var m = document.getElementById('themeColor');
+    if (m) { m.setAttribute('content', l === 'dark' ? '#000000' : '#f2f2f7'); }
+    var b = document.getElementById('look');
+    if (b) { b.setAttribute('aria-label', l === 'dark' ? 'Switch to light look' : 'Switch to dark look'); }
+  }
+  function toggle() {
+    var next = look() === 'dark' ? 'light' : 'dark';
+    if (next === phoneLook()) { // same as the phone: simply follow the phone again
+      tapped = null;
+      try { window.localStorage.removeItem(KEY); } catch (err) {}
+    } else {
+      tapped = { look: next, phone: phoneLook(), at: Date.now() };
+      try { window.localStorage.setItem(KEY, JSON.stringify(tapped)); } catch (err) {}
+    }
+    apply();
+  }
+  window.ellieLook = { apply: apply, toggle: toggle };
+  apply();
+  if (mq) {
+    if (mq.addEventListener) { mq.addEventListener('change', apply); } else if (mq.addListener) { mq.addListener(apply); }
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { apply(); } });
+  document.addEventListener('DOMContentLoaded', function () {
+    var b = document.getElementById('look');
+    if (b) { b.addEventListener('click', toggle); }
+    apply();
+  });
+})();
+</script>
 </head>
 <body>
 <main>
   <header>
     <h1>Ellie</h1>
-    <span class="date" id="date"></span>
+    <div class="hright">
+      <span class="date" id="date"></span>
+      <button class="look" id="look" type="button" aria-label="Switch to dark look">
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.2 14.6A8.5 8.5 0 0 1 9.4 3.8a.6.6 0 0 0-.8-.7A9.5 9.5 0 1 0 20.9 15.4a.6.6 0 0 0-.7-.8z"/></svg>
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></g></svg>
+      </button>
+    </div>
   </header>
 
   <section class="total" aria-live="polite">
@@ -340,12 +426,12 @@
   </div>
 </div>
 
-<script src="logic.js?v=3"></script>
+<script src="logic.js?v=4"></script>
 <script>
 (function () {
   var L = EllieLogic;
   // Raise APP_VERSION, the ?v= above and version.json together on every publish.
-  var APP_VERSION = 3;
+  var APP_VERSION = 4;
   var KEY = 'ellie.entries.v1';
   var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
